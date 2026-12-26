@@ -13,7 +13,7 @@ def srv(request, tmp_path_factory):
         except Exception: time.sleep(.25)
     yield port, d; p.terminate()
 def call(port, path, method="GET", body=None, headers=None, host=None):
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10); c.putrequest(method, path, skip_host=True); c.putheader("Host", host or f"localhost:{port}")
+    c = http.client.HTTPConnection("localhost", port, timeout=10); c.putrequest(method, path, skip_host=True); c.putheader("Host", host or f"localhost:{port}")
     for k, v in (headers or {}).items(): c.putheader(k, v)
     if body is not None: c.putheader("Content-Length", str(len(body)))
     c.endheaders(body); r = c.getresponse(); b = r.read(); return r.status, r.getheader("Content-Type"), b
@@ -37,6 +37,6 @@ def test_an_unread_download_does_not_block_others(srv):
     import socket
     port, d = srv; open(d + "/app/big.wasm", "wb").write(os.urandom(1 << 20) * 24); held = []
     for _ in range(2):
-        s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096); s.connect(("127.0.0.1", port)); s.sendall(f"GET /big.wasm HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n".encode()); held.append(s)
+        s = socket.create_connection(("localhost", port)); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096); s.sendall(f"GET /big.wasm HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n".encode()); held.append(s)
     time.sleep(1); t = time.time(); assert call(port, "/api/info")[0] == 200 and time.time() - t < 3
     [s.close() for s in held]; r = call(port, "/big.wasm"); assert r[0] == 200 and r[2] == open(d + "/app/big.wasm", "rb").read()
