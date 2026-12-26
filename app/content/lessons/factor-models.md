@@ -93,7 +93,7 @@ for p in P:
     rows.append([Y[p].mean()*1200, a["beta"][1], a["beta"][0]*1200, a["t"][0], b["beta"][0]*1200, b["t"][0], a["r2"], b["r2"]])
 T = pd.DataFrame(rows, P, ["excess %", "beta", "CAPM alpha", "t", "FF3 alpha", "t ", "R2 CAPM", "R2 FF3"]); print(T.round(2).to_string())
 fig, ax = plt.subplots(1, 2, figsize=(9, 3.4)); prem = f.MktRF.mean()*1200
-ax[0].plot(T["beta"]*prem, T["excess %"], "o"); ax[0].plot([0, 13], [0, 13], "k--", lw=1); ax[0].set_title("CAPM: predicted against average excess return, %")
+ax[0].plot(T["beta"]*prem, T["excess %"], "o"); ax[0].plot([0, 13], [0, 13], "k--", lw=1); ax[0].set_title("CAPM: predicted vs average, %")
 pred = [T["excess %"].iloc[i] - T["FF3 alpha"].iloc[i] for i in range(9)]; ax[1].plot(pred, T["excess %"], "o"); ax[1].plot([0, 13], [0, 13], "k--", lw=1); ax[1].set_title("Three factors");
 ```
 

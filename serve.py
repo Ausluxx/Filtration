@@ -5,7 +5,7 @@
 
 Listens on localhost only, serves the app folder, and keeps your work in the userdata folder.
 """
-import datetime, functools, http.server, json, os, re, shutil, sys, urllib.request, webbrowser
+import datetime, functools, http.server, json, os, re, shutil, socket, sys, threading, urllib.request, webbrowser
 if sys.version_info < (3, 8): sys.exit("Filtration needs Python 3.8 or later. You have " + sys.version.split()[0])
 root = os.path.dirname(os.path.abspath(__file__)); app = os.path.join(root, "app")
 userdata = os.environ.get("FILTRATION_USERDATA", os.path.join(root, "userdata")); docs, backups = os.path.join(userdata, "docs"), os.path.join(userdata, "backups")
@@ -35,6 +35,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if not self.local(): return
         p = self.path.split("?")[0]
+        if "\\" in p or "%5c" in p.lower(): return self.reply(404, "Not found", "text/plain")       # a backslash is a folder separator on Windows
         if p == "/api/info": return self.reply(200, json.dumps({"app": "filtration", "server": "python", "pyodide": os.path.exists(os.path.join(app, "vendor", "pyodide", "pyodide-lock.json")), "store": can_store, "folder": userdata}, separators=(",", ":")))
         if p == "/api/docs" and can_store:
             out = []
@@ -65,6 +66,10 @@ if __name__ == "__main__":
         try: server = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=app)); break
         except OSError: continue
     if not server: sys.exit(f"Ports {first} to {first + 9} are all in use. Close other local servers and try again.")
+    try:                                                                       # Windows tries the IPv6 form of localhost first
+        class Six(http.server.ThreadingHTTPServer): address_family = socket.AF_INET6
+        threading.Thread(target=Six(("::1", port), functools.partial(Handler, directory=app)).serve_forever, daemon=True).start()
+    except OSError: pass
     prepare(); print(f"\n  Filtration is running at http://localhost:{port}"); can_store and print(f"  Your work is saved in {userdata}"); print("  Press Ctrl+C to stop.\n", flush=True)
     if show: webbrowser.open(f"http://localhost:{port}")
     try: server.serve_forever()

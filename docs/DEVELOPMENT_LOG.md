@@ -6,6 +6,10 @@ Read this first when you, or a future session with an assistant, continue the wo
 
 Version 2, 26 December 2026. The app is complete enough to study with for a year. Open items are listed under *Next phases*.
 
+## Phase 2b: published
+
+The site is at https://ausluxx.github.io/Filtration/. The workflow tests and publishes on every push. The local servers have their own job on Linux and Windows, which does not hold back the website. The Python server now also answers on the IPv6 form of localhost and refuses backslash paths. `tools/check_figures.py` finds colliding chart titles.
+
 ## Phase 2: independence, full curriculum, research workspace (version 2)
 
 **Independence.** Removed the tutor and everything specific to claude.ai. Added a PowerShell server and start file for Windows, a stricter `serve.py`, work saved as files with daily copies, Python bundled with the desktop package and loaded package by package. Added a public build without restricted data, a service worker, a repository export and a GitHub workflow.
@@ -42,8 +46,7 @@ Ten lessons, eight laboratories, six cases, 96 questions, a hosted copy as a pri
 
 | Phase | Work | Why it is open |
 |---|---|---|
-| 3a. Publish | Create the repository, enable Pages, run `tests/public.py --url` against the real address | Needs the owner's account |
-| 3b. Real Windows | Start the package on Windows 10 and 11, in Edge, Firefox and Chrome | No Windows computer was available to the developer |
+| 3. Real Windows | Double-click the start file on Windows 10 and 11, in Edge, Firefox and Chrome | The server is tested on Windows, the double-click is not |
 | 4. Read with fresh eyes | Study the lessons in order and note every unclear step. Each lesson was checked by its code and tests, and not by a second reader | Needs a reader |
 | 5. Depth | Case studies for rates and credit, a lesson on XVA, multi-curve bootstrapping, more application questions (the smallest group) | Beyond the brief's list |
 | 6. Upkeep | Every six months: check links, update Pyodide, refresh your own market data | Routine |

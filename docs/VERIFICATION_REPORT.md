@@ -38,10 +38,11 @@ The original was backed up before any change and its tag `v1.0` is in the workin
 | Part | Status | Note |
 |---|---|---|
 | Independence from Claude | **Implemented, tested** | The package test blocks every outside address and still runs all packages |
-| Windows package | **Implemented, partly tested** | The server ran under PowerShell 7 on Linux. `Start Filtration.bat` and Windows PowerShell 5.1 have not run on Windows |
+| Windows package | **Implemented, partly tested** | The server passes its 14 tests with PowerShell 7 on a real Windows machine at GitHub, on every push. A double-click on `Start Filtration.bat` and Windows PowerShell 5.1 are not tested |
 | Firefox, Chromium | **Tested** | On Linux |
-| Chrome and Edge themselves, Safari | **Unverified** | Chrome and Edge share Chromium's engine. Safari does not |
-| Online deployment | **Prepared, not deployed** | Needs a repository in your account. No public address exists yet |
+| Chrome on Windows | **Tested on the live site** | All 81 pages and all 8 laboratories without an error, saving, reload, Python from the CDN |
+| Edge, Safari | **Unverified** | Edge shares Chromium's engine. Safari does not |
+| Online deployment | **Live** | https://ausluxx.github.io/Filtration/ since 26 December 2026. Restricted files checked absent. Work without a connection was tested on the same files locally, not on the live address |
 | Curriculum, 9 courses, 51 lessons | **Implemented** | Code and numbers tested. The prose has had no second reader |
 | Study mode, highlights, notes, bookmarks, revision, recall, retests | **Implemented, tested** | |
 | Recommendation from progress | **Implemented, tested** | Follows prerequisites, weak lessons and your goal by rules. It is not a model of learning |

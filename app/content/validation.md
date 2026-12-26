@@ -30,8 +30,8 @@ The most useful comparisons are with independent programs. QuantLib prices the s
 | Bonds, bootstrapping, Vasicek | Tested | QuantLib, repricing, simulation |
 | Coding exercises and build projects | Tested | Every model solution passes, every starting file fails |
 | Desktop version | Tested in Chromium and Firefox on Linux | Automated runs. Edge uses the engine of Chromium but was not run itself |
-| Windows start file | Partly tested | The PowerShell server passed the whole browser suite with PowerShell 7 on Linux. The start file itself has not run on a real Windows computer |
-| Online version | Tested on a local web server | Same files, same security headers, in a subfolder, with and without a connection |
+| Windows version | Partly tested | The PowerShell server passed its tests on a real Windows machine and the whole browser suite on Linux. The double-click on the start file is not tested |
+| Online version | Tested | All pages and laboratories on the live site in Chrome on Windows. Work without a connection was tested on a local web server |
 | Safari | Not tested | No Mac was available |
 | Effect on learning | Not evaluated | No study of students exists. The reading times are estimates |
 | Live market data, order routing | Not built | You can import data files. See the Library for trading tools |
