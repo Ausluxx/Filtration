@@ -1,0 +1,57 @@
+/* Study tools on a reading page: chapters, study mode, highlights, and the check of prerequisites. */
+import { h, btn, $, $$, toast, uid, mins } from './ui.js';
+import * as S from './store.js';
+import * as A from './assess.js';
+import * as C from './course.js';
+
+/* ---------- display settings */
+const SIZES = [.9, 1, 1.12, 1.25];
+export const settings = () => ({ size: 1, theme: 'auto', goal: 'all', ...S.get('settings', {}) });
+export function applySettings() { const s = settings(), e = document.documentElement; e.style.setProperty('--ts', SIZES[s.size] ?? 1); s.theme === 'auto' ? delete e.dataset.theme : e.dataset.theme = s.theme; }
+export function setSetting(k, v) { S.set('settings', { ...settings(), [k]: v }); applySettings(); }
+export const bigger = d => { const n = Math.min(SIZES.length - 1, Math.max(0, settings().size + d)); setSetting('size', n); dispatchEvent(new Event('refit')); toast(['Small', 'Normal', 'Large', 'Very large'][n] + ' text'); };
+
+/* ---------- chapters: everything from one h2 to the next becomes a section, so that study mode can show one at a time */
+export function chapters(root) { let c = null; for (const e of [...root.children]) { if (e.tagName === 'H2') { c = h('section.ch', { 'data-s': e.id }); e.before(c); } if (c) c.append(e); } return $$('.ch', root); }
+
+/* ---------- study mode */
+export function studyMode(root, chs, key, onShow) {
+  const t0 = Date.now(); let i = Math.max(0, chs.findIndex(c => c.dataset.s === key)), on = true;
+  const pos = h('span.pos', { 'aria-live': 'polite' }), dots = h('div.dots', {}, chs.map((c, j) => h('button', { type: 'button', 'aria-label': $('h2', c)?.dataset.short || 'Section ' + (j + 1), title: $('h2', c)?.dataset.short, onclick: () => show(j) }))), clock = h('span.clock');
+  const prev = btn('Back', () => show(i - 1), 'sm'), next = btn('Next', () => i === chs.length - 1 ? leave() : show(i + 1), 'sm pri');
+  const bar = h('div.studybar', { role: 'toolbar', 'aria-label': 'Study mode' }, btn('Leave study mode', () => leave(), 'sm'), pos, dots, clock, btn('A−', () => bigger(-1), 'sm'), btn('A+', () => bigger(1), 'sm'), prev, next);
+  const tick = () => { const m = Math.floor((Date.now() - t0) / 60000); clock.textContent = m ? m + ' min' : ''; if (m && m % 50 === 0 && clock.dataset.m !== String(m)) { clock.dataset.m = m; toast('Fifty minutes. A short break helps you remember more.'); } }, tm = setInterval(tick, 20000);
+  function show(j) { if (j < 0 || j >= chs.length) return; i = j; chs.forEach((c, k) => c.classList.toggle('now', k === i)); [...dots.children].forEach((d, k) => d.setAttribute('aria-current', k === i ? 'step' : 'false')); pos.textContent = `${i + 1} of ${chs.length}: ${$('h2', chs[i])?.dataset.short || ''}`; prev.disabled = i === 0; next.textContent = i === chs.length - 1 ? 'Finish' : 'Next'; scrollTo(0, 0); dispatchEvent(new Event('refit')); $$('.cell', chs[i]).forEach(e => e._cm?.refresh()); $$('.CodeMirror', chs[i]).forEach(e => e.CodeMirror.refresh()); onShow(chs[i].dataset.s); }
+  const keys = e => { if (e.target.closest('input,textarea,select,.CodeMirror')) return; if (e.key === 'Escape') leave(); else if (e.key === 'ArrowRight' && !e.target.closest('[role=slider]')) show(i + 1); else if (e.key === 'ArrowLeft') show(i - 1); };
+  function leave(silent) { if (!on) return; on = false; clearInterval(tm); removeEventListener('keydown', keys); document.body.classList.remove('study'); chs.forEach(c => c.classList.remove('now')); bar.remove(); dispatchEvent(new Event('refit')); if (!silent) $('#' + CSS.escape(chs[i].dataset.s))?.scrollIntoView(); }
+  document.body.classList.add('study'); document.body.append(bar); addEventListener('keydown', keys); show(i); return leave;
+}
+
+/* ---------- highlights: stored as quotations with a position, painted without touching the page (CSS Custom Highlight API) */
+const SKIP = '.katex-mathml,.CodeMirror,.acts,.fig,.q,.cell,.derive header,.next,button,textarea,script';
+const map = ch => { const w = document.createTreeWalker(ch, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT }), N = []; let s = ''; for (let n; n = w.nextNode();) { N.push([n, s.length]); s += n.data; } return { N, s }; };
+const locate = (m, r) => { if (m.s.substr(r.at, r.q.length) === r.q) return r.at; let best = -1; for (let i = m.s.indexOf(r.q); i >= 0; i = m.s.indexOf(r.q, i + 1)) if (best < 0 || Math.abs(i - r.at) < Math.abs(best - r.at)) best = i; return best; };
+const span = (m, a, b) => { const R = new Range(); let set = 0; for (const [n, o] of m.N) { if (!set && a < o + n.length) { R.setStart(n, a - o); set = 1; } if (set && b <= o + n.length) { R.setEnd(n, b - o); return R; } } return R; };
+export const supported = () => typeof Highlight === 'function' && !!CSS.highlights;
+export function highlights(root, chs, page) {
+  const key = 'hl-' + page.r, get = () => S.get(key, []), put = L => { L.length ? S.set(key, L) : S.del(key); paint(); }; let bar = null, pop = null;
+  const paint = () => { if (!supported()) return; const A_ = new Highlight(), B = new Highlight(); for (const c of chs) { const L = get().filter(x => x.s === c.dataset.s); if (!L.length) continue; const m = map(c); for (const x of L) { const i = locate(m, x); if (i >= 0) (x.note ? B : A_).add(span(m, i, i + x.q.length)); } } CSS.highlights.set('mark', A_); CSS.highlights.set('noted', B); };
+  const close = () => { bar?.remove(); bar = null; }, closePop = () => { pop?.remove(); pop = null; };
+  function selection() { const s = getSelection(); if (!s.rangeCount || s.isCollapsed) return null; const r = s.getRangeAt(0), c = (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement)?.closest('.ch'); if (!c || !root.contains(c) || !c.contains(r.endContainer)) return null; const m = map(c); let a = null, b = null; for (const [n, o] of m.N) { if (!r.intersectsNode(n)) continue; const x = n === r.startContainer ? r.startOffset : 0, y = n === r.endContainer ? r.endOffset : n.length; if (y <= x) continue; if (a === null) a = o + x; b = o + y; } if (a === null) return null; let q = m.s.slice(a, b); const l = q.length - q.trimStart().length; a += l; q = q.trim(); return q.length > 1 && q.length < 1500 ? { s: c.dataset.s, at: a, q, box: r.getBoundingClientRect() } : null; }
+  const add = (x, note) => { const { box, ...rec } = x, r = { ...rec, id: uid(), t: Date.now() }; put([...get(), r]); getSelection().removeAllRanges(); close(); if (note) edit(r, box); };
+  function edit(r, box) { closePop(); const ta = h('textarea.in', { 'aria-label': 'Note on this highlight', placeholder: 'Why does this matter? What would you ask about it?', style: 'min-height:76px' }, r.note || ''), done = () => { put(get().map(x => x.id === r.id ? { ...x, note: ta.value.trim() } : x)); closePop(); }; pop = h('div.hlpop', { role: 'dialog', 'aria-label': 'Highlight' }, ta, h('div.row', { style: 'margin-top:8px' }, btn('Save', done, 'sm pri'), btn('Remove highlight', () => { put(get().filter(x => x.id !== r.id)); closePop(); }, 'sm'), btn('Close', closePop, 'sm'))); place(pop, box); ta.focus({ preventScroll: true }); }
+  const place = (e, box) => { document.body.append(e); const w = e.offsetWidth; e.style.left = Math.max(8, Math.min(innerWidth - w - 8, box.left + box.width / 2 - w / 2)) + scrollX + 'px'; e.style.top = (box.top - e.offsetHeight - 8 > 60 ? box.top - e.offsetHeight - 8 : box.bottom + 8) + scrollY + 'px'; };
+  const onSel = () => { clearTimeout(onSel.t); onSel.t = setTimeout(() => { const x = selection(); close(); if (!x) return; bar = h('div.hlbar', { role: 'toolbar', 'aria-label': 'Selected text' }, btn('Highlight', () => add(x), 'sm'), btn('Highlight with a note', () => add(x, true), 'sm')); bar.onpointerdown = e => e.preventDefault(); place(bar, x.box); }, 220); };
+  const onKey = e => { if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest('input,textarea,.CodeMirror')) { const x = selection(); if (x) { e.preventDefault(); add(x); } } if (e.key === 'Escape') { close(); closePop(); } };
+  const onClick = e => { if (pop && !pop.contains(e.target)) closePop(); if (!getSelection().isCollapsed || e.target.closest('a,button,input,.fig,.cell,.q')) return; const p = document.caretPositionFromPoint?.(e.clientX, e.clientY), c = p ? [p.offsetNode, p.offset] : (r => r && [r.startContainer, r.startOffset])(document.caretRangeFromPoint?.(e.clientX, e.clientY)), ch = e.target.closest('.ch'); if (!c || !ch) return; const m = map(ch), n = m.N.find(x => x[0] === c[0]); if (!n) return; const at = n[1] + c[1], hit = get().filter(x => x.s === ch.dataset.s).find(x => { const i = locate(m, x); return i >= 0 && at >= i && at <= i + x.q.length; }); if (hit) edit(hit, new DOMRect(e.clientX - 10, e.clientY - 12, 20, 24)); };
+  document.addEventListener('selectionchange', onSel); addEventListener('keydown', onKey); root.addEventListener('click', onClick); paint();
+  return () => { document.removeEventListener('selectionchange', onSel); removeEventListener('keydown', onKey); clearTimeout(onSel.t); close(); closePop(); if (supported()) CSS.highlights.clear(); };
+}
+
+/* ---------- checks: two questions for each prerequisite not yet shown, or five on a lesson you believe you know */
+const two = id => { const q = A.quick(id), a = A.pick(q.filter(x => x.t === 'mc'), 1), b = A.pick(q.filter(x => x.t !== 'mc'), 1); return [...a, ...b]; };
+export function checkPrerequisites(box, id, done) { const need = C.missing(id), qs = need.flatMap(two); A.quiz(box, qs, res => { const L = need.map(p => { const z = qs.filter(q => A.quick(p).some(x => x.id === q.id)), ok = z.every(q => res[q.id]); C.setChecked(p, ok); return [p, ok]; }); box.replaceChildren(h('ul.checks', {}, L.map(([p, ok]) => h('li', {}, h(ok ? 'span.ok' : 'span.no', {}, ok ? 'Shown' : 'Not yet'), h('a', { href: '#lesson-' + p }, C.lessonOf[p].t)))), L.every(x => x[1]) ? h('p', {}, 'Everything this lesson needs is in place.') : h('p', {}, 'Read the lessons marked “Not yet” first. You will save time, because the derivations here use them.')); done?.(L.every(x => x[1])); }); }
+export function testOut(box, id, done) { const q = A.quick(id), qs = [...A.pick(q.filter(x => x.t === 'mc'), 2), ...A.pick(q.filter(x => x.t !== 'mc'), 3)]; A.quiz(box, qs, res => { const k = qs.filter(x => res[x.id]).length, ok = k >= Math.ceil(qs.length * .8); C.setChecked(id, ok); box.replaceChildren(h('p', {}, h(ok ? 'b.ok' : 'b.no', {}, `${k} of ${qs.length} correct. `), ok ? 'You may skip the reading: later lessons will accept this. The coding and written questions stay open.' : 'Four of five are needed. Read the lesson: the sections you need are probably fewer than you think.')); done?.(ok); }); }
+export function gate(id, open) {
+  const need = C.missing(id), box = h('div'); return h('div.gate', {}, h('h4', {}, 'Before the assessment'), h('p', {}, 'These questions assume ', need.map((p, i) => [i ? (i === need.length - 1 ? ' and ' : ', ') : '', h('a', { href: '#lesson-' + p }, C.lessonOf[p].t)]), '. You have not shown that yet. Answer two questions on each, or work through the lesson.'), h('div.row', {}, btn(`Take the check (${need.length * 2} questions)`, e => { e.target.parentElement.hidden = true; checkPrerequisites(box, id, ok => { if (ok) box.append(btn('Open the assessment', open, 'pri')); else e.target.parentElement.hidden = false; }); }, 'pri'), btn('Open it anyway', open, 'sm')), box);
+}

@@ -1,0 +1,9 @@
+# Adds the independent benchmarks and the browser test.
+-r requirements.txt
+QuantLib==1.44.1
+arch==9.0.0
+linearmodels==7.1
+cvxpy==1.10.0
+pytest==9.1.1
+playwright==1.63.0
+nbconvert==7.18.0

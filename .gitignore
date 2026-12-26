@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+userdata/
+dist/
+app/vendor/pyodide/
+tests/exercises.json
+tests/fixtures.json

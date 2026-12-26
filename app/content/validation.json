@@ -1,0 +1,60 @@
+{
+ "date": "26 December 2026",
+ "env": "Python 3.13.18, NumPy 2.5.3, SciPy 1.18.1, QuantLib 1.44.1. Browser kernel: Pyodide 0.29.5. Browsers: Chromium and Firefox on Linux.",
+ "suites": [
+  {
+   "name": "Python library",
+   "passed": 462,
+   "total": 462,
+   "what": "Prices, Greeks, trees, PDE, Monte Carlo, Heston, SABR, GARCH, portfolios, risk, bonds and regressions, against QuantLib, arch, statsmodels, CVXPY, published values and known properties."
+  },
+  {
+   "name": "Laboratory engine",
+   "passed": 1658,
+   "total": 1658,
+   "what": "The JavaScript used by the laboratories, against the Python library, plus coverage tests of its random numbers and Monte Carlo."
+  },
+  {
+   "name": "Coding exercises",
+   "passed": 187,
+   "total": 187,
+   "what": "Each of the 90 model solutions for exercises and build stages passes its tests, each starting file fails at least one, and the build projects agree with their benchmarks."
+  },
+  {
+   "name": "Code in the text",
+   "passed": 203,
+   "total": 203,
+   "what": "Every Python cell in the lessons, case studies and laboratories runs without error in standard Python."
+  },
+  {
+   "name": "Local servers",
+   "passed": 28,
+   "total": 28,
+   "what": "The start programs for Windows, macOS and Linux serve the app, save work, and refuse requests from other websites and paths outside the app."
+  },
+  {
+   "name": "The app in Chromium",
+   "passed": 716,
+   "total": 716,
+   "what": "Every page renders, every laboratory slider is pushed to both ends, every Python cell and exercise runs in the browser kernel, and saving, backup, revision and phone layout work."
+  },
+  {
+   "name": "The app in Firefox",
+   "passed": 177,
+   "total": 177,
+   "what": "Every page, study mode, highlights, answers, Python, and moving between browsers with the same saved work."
+  },
+  {
+   "name": "The online version",
+   "passed": 124,
+   "total": 124,
+   "what": "The published files in a subfolder with their security headers: restricted data absent, laboratories on open data, import of the data pack, Python from the CDN, and work without a connection. Run on a local server."
+  },
+  {
+   "name": "Jupyter notebooks",
+   "passed": 66,
+   "total": 66,
+   "what": "Every exported notebook runs from top to bottom in Jupyter's own kernel."
+  }
+ ]
+}

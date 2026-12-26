@@ -1,0 +1,743 @@
+=== option-pricer | A Black-Scholes pricer with Greeks and implied volatility | 1 | 3 to 4 hours | black-scholes, greeks-hedging, implied-volatility
+You write a small pricing module that works on arrays, passes no-arbitrage tests, and inverts its own prices. At the end you compare it with the tested library of this app.
+--- starter
+"""option_pricer.py: Black-Scholes prices, Greeks and implied volatility. European options, continuous dividend yield q."""
+import numpy as np
+from scipy.stats import norm
+
+
+def d1d2(S, K, T, r, v, q=0.0):
+    """Return (d1, d2). Must work on numbers and on NumPy arrays."""
+    raise NotImplementedError
+
+
+def price(S, K, T, r, v, kind="call", q=0.0):
+    """Price of a European call or put."""
+    raise NotImplementedError
+
+
+def greeks(S, K, T, r, v, kind="call", q=0.0):
+    """Dictionary with delta, gamma, vega (per unit of volatility), theta (per year) and rho (per unit of rate)."""
+    raise NotImplementedError
+
+
+def implied_vol(p, S, K, T, r, kind="call", q=0.0):
+    """Volatility at which price() returns p. Return nan if p violates the no-arbitrage bounds."""
+    raise NotImplementedError
+--- solution
+"""option_pricer.py: Black-Scholes prices, Greeks and implied volatility. European options, continuous dividend yield q."""
+import numpy as np
+from scipy.stats import norm
+from scipy.optimize import brentq
+
+
+def d1d2(S, K, T, r, v, q=0.0):
+    s = v * np.sqrt(T)
+    d1 = (np.log(np.asarray(S) / K) + (r - q + v**2 / 2) * T) / s
+    return d1, d1 - s
+
+
+def price(S, K, T, r, v, kind="call", q=0.0):
+    e = 1 if kind == "call" else -1
+    d1, d2 = d1d2(S, K, T, r, v, q)
+    return e * (S * np.exp(-q * T) * norm.cdf(e * d1) - K * np.exp(-r * T) * norm.cdf(e * d2))
+
+
+def greeks(S, K, T, r, v, kind="call", q=0.0):
+    e = 1 if kind == "call" else -1
+    d1, d2 = d1d2(S, K, T, r, v, q)
+    dq, dr = np.exp(-q * T), np.exp(-r * T)
+    return dict(delta=e * dq * norm.cdf(e * d1), gamma=dq * norm.pdf(d1) / (S * v * np.sqrt(T)), vega=S * dq * norm.pdf(d1) * np.sqrt(T),
+                theta=-S * dq * norm.pdf(d1) * v / (2 * np.sqrt(T)) - e * r * K * dr * norm.cdf(e * d2) + e * q * S * dq * norm.cdf(e * d1), rho=e * K * T * dr * norm.cdf(e * d2))
+
+
+def implied_vol(p, S, K, T, r, kind="call", q=0.0):
+    F, D = S * np.exp(-q * T), K * np.exp(-r * T)
+    lo, hi = (max(F - D, 0), F) if kind == "call" else (max(D - F, 0), D)
+    if not lo < p < hi:
+        return float("nan")
+    return brentq(lambda v: price(S, K, T, r, v, kind, q) - p, 1e-6, 10, xtol=1e-12)
+--- bench
+import numpy as np, filtration as fl
+rng = np.random.default_rng(1); n = 5000
+S, K, T, r, v, q = rng.uniform(50, 150, n), rng.uniform(50, 150, n), rng.uniform(.05, 3, n), rng.uniform(0, .08, n), rng.uniform(.05, .8, n), rng.uniform(0, .05, n)
+for k in ("call", "put"):
+    print(k, "largest difference from the reference library:", np.abs(price(S, K, T, r, v, k, q) - fl.bs_price(S, K, T, r, v, k, q)).max())
+g, h = greeks(S, K, T, r, v, "put", q), fl.bs_greeks(S, K, T, r, v, "put", q)
+print({k: float(np.abs(g[k] - h[k]).max()) for k in g if k in h})
+--- stage Prices | Start with the formula. The tests check values, parity and bounds, and that arrays work.
+import numpy as np
+def test_value():
+    "The textbook value 10.4506"
+    assert abs(price(100, 100, 1, .05, .2) - 10.450584) < 1e-5
+def test_parity():
+    "Put-call parity with dividends"
+    assert abs(price(100, 90, .7, .03, .25, "call", .02) - price(100, 90, .7, .03, .25, "put", .02) - (100*np.exp(-.014) - 90*np.exp(-.021))) < 1e-10
+def test_arrays():
+    "Works on an array of strikes, decreasing for calls"
+    p = price(100, np.array([80., 100, 120]), 1, .02, .2); assert p.shape == (3,) and (np.diff(p) < 0).all()
+--- stage Greeks | Do not trust your algebra. Each Greek is compared with a finite difference of your own price.
+import numpy as np
+A = (100., 95., .6, .04, .3, "put", .01)
+def fd(i, h): a, b = list(A), list(A); a[i] += h; b[i] -= h; return (price(*a) - price(*b))/(2*h)
+def test_delta_vega_rho():
+    "Delta, vega and rho equal finite differences"
+    g = greeks(*A); assert abs(g["delta"]-fd(0, 1e-3)) < 1e-6 and abs(g["vega"]-fd(4, 1e-5)) < 1e-4 and abs(g["rho"]-fd(3, 1e-5)) < 1e-4
+def test_theta():
+    "Theta is minus the derivative in time to maturity"
+    assert abs(greeks(*A)["theta"] + fd(2, 1e-5)) < 1e-4
+def test_gamma():
+    "Gamma is the derivative of delta"
+    a, b = list(A), list(A); a[0] += 1e-3; b[0] -= 1e-3; assert abs(greeks(*A)["gamma"] - (greeks(*a)["delta"]-greeks(*b)["delta"])/2e-3) < 1e-6
+def test_pde():
+    "The Black-Scholes equation holds"
+    S, K, T, r, v, k, q = A; g = greeks(*A); assert abs(g["theta"] + .5*v*v*S*S*g["gamma"] + (r-q)*S*g["delta"] - r*price(*A)) < 1e-9
+--- stage Implied volatility | Invert your own prices. The hard cases are far from the money, where vega nearly vanishes.
+import numpy as np
+def test_round_trip():
+    "Recovers the volatility that made the price"
+    for K in (60, 90, 100, 110, 160):
+        for k in ("call", "put"): p = price(100, K, .5, .03, .35, k, .01); assert abs(implied_vol(p, 100, K, .5, .03, k, .01) - .35) < 1e-6, (K, k)
+def test_low_vol():
+    "A volatility of 3%"
+    assert abs(implied_vol(price(100, 101, .25, .02, .03), 100, 101, .25, .02) - .03) < 1e-7
+def test_bounds():
+    "Impossible prices give nan"
+    assert np.isnan(implied_vol(120, 100, 100, 1, .02)) and np.isnan(implied_vol(.5, 100, 80, 1, .02))
+=== monte-carlo-engine | A Monte Carlo engine with honest error bars | 2 | 4 to 5 hours | monte-carlo, sde, exotics
+From one normal number to path-dependent options. Every price comes with a standard error, and the tests check that the error is truthful.
+--- starter
+"""mc_engine.py: Monte Carlo pricing under geometric Brownian motion."""
+import numpy as np
+
+
+def paths(S0, r, v, T, steps, n, rng, q=0.0):
+    """Array of shape (n, steps + 1) with exact GBM paths. The first column is S0."""
+    raise NotImplementedError
+
+
+def estimate(payoffs, r, T):
+    """Return (price, standard error) from undiscounted payoffs."""
+    raise NotImplementedError
+
+
+def control_variate(y, x, x_mean):
+    """Return y minus the best multiple of (x - x_mean), sample by sample."""
+    raise NotImplementedError
+
+
+def asian_call(S0, K, r, v, T, steps, n, rng):
+    """Arithmetic Asian call on the average of the monitoring dates 1..steps, with the geometric Asian call as control.
+    Return (price, standard error)."""
+    raise NotImplementedError
+--- solution
+"""mc_engine.py: Monte Carlo pricing under geometric Brownian motion."""
+import numpy as np
+from scipy.stats import norm
+
+
+def paths(S0, r, v, T, steps, n, rng, q=0.0):
+    dt = T / steps
+    z = rng.standard_normal((n, steps))
+    x = np.cumsum((r - q - v**2 / 2) * dt + v * np.sqrt(dt) * z, axis=1)
+    return S0 * np.exp(np.hstack([np.zeros((n, 1)), x]))
+
+
+def estimate(payoffs, r, T):
+    y = np.exp(-r * T) * np.asarray(payoffs, float)
+    return float(y.mean()), float(y.std(ddof=1) / np.sqrt(len(y)))
+
+
+def control_variate(y, x, x_mean):
+    c = np.cov(y, x)
+    return y - c[0, 1] / c[1, 1] * (x - x_mean)
+
+
+def _geometric_mean(S0, K, r, v, T, steps):
+    """undiscounted expected payoff of the geometric Asian call: the average is lognormal"""
+    t = T * np.arange(1, steps + 1) / steps
+    m = np.log(S0) + (r - v**2 / 2) * t.mean()
+    s = v * np.sqrt(np.minimum.outer(t, t).mean())
+    d2 = (m - np.log(K)) / s
+    return np.exp(m + s**2 / 2) * norm.cdf(d2 + s) - K * norm.cdf(d2)
+
+
+def asian_call(S0, K, r, v, T, steps, n, rng):
+    X = paths(S0, r, v, T, steps, n, rng)[:, 1:]
+    y = np.maximum(X.mean(1) - K, 0)
+    g = np.maximum(np.exp(np.log(X).mean(1)) - K, 0)
+    return estimate(control_variate(y, g, _geometric_mean(S0, K, r, v, T, steps)), r, T)
+--- bench
+import numpy as np, filtration as fl
+rng = np.random.default_rng(3)
+p, se = estimate(np.maximum(paths(100, .05, .2, 1, 1, 200_000, rng)[:, -1] - 100, 0), .05, 1); print(f"European call {p:.4f} +- {1.96*se:.4f}, formula {fl.bs_price(100, 100, 1, .05, .2):.4f}")
+X = paths(100, .05, .2, 1, 12, 100_000, rng)[:, 1:]; a = estimate(np.maximum(X.mean(1) - 100, 0), .05, 1); b = asian_call(100, 100, .05, .2, 1, 12, 100_000, rng)
+print(f"Asian call: plain {a[0]:.4f} (se {a[1]:.5f}), with control {b[0]:.4f} (se {b[1]:.5f}): {(a[1]/b[1])**2:,.0f} times fewer paths for the same precision")
+--- stage Paths | Exact simulation, vectorised. The tests check shape, mean, variance and independence.
+import numpy as np
+def test_shape():
+    "Shape and start"
+    X = paths(100, .05, .2, 1, 12, 50, np.random.default_rng(0)); assert X.shape == (50, 13) and (X[:, 0] == 100).all() and (X > 0).all()
+def test_moments():
+    "Forward and variance of the logarithm"
+    X = paths(100, .05, .2, 2, 4, 200_000, np.random.default_rng(0), .02); l = np.log(X[:, -1]/100); assert abs(X[:, -1].mean()/(100*np.exp(.06)) - 1) < .003 and abs(l.std() - .2*2**.5) < .002
+def test_increments():
+    "Increments are independent"
+    d = np.diff(np.log(paths(100, .05, .2, 1, 5, 100_000, np.random.default_rng(1))), axis=1); assert np.abs(np.corrcoef(d.T) - np.eye(5)).max() < .015
+--- stage Error bars | A price without a standard error is not a result. The test repeats your estimate 400 times and counts how often the interval contains the truth.
+import numpy as np
+def test_value():
+    "Discounting and the sample standard deviation"
+    p, s = estimate([0., 10.], .1, 2.); assert abs(p - 5*np.exp(-.2)) < 1e-12 and abs(s - np.exp(-.2)*5) < 1e-12, (p, s)
+def test_coverage():
+    "95% intervals contain the true price about 95% of the time"
+    rng = np.random.default_rng(0); hit = 0
+    for _ in range(400): p, s = estimate(np.maximum(paths(100, .05, .2, 1, 1, 2000, rng)[:, -1] - 100, 0), .05, 1); hit += abs(p - 10.450584) < 1.96*s
+    assert .915 < hit/400 < .98, hit/400
+--- stage Control variate | Use what you know exactly to reduce the noise in what you do not.
+import numpy as np
+def test_mean_and_variance():
+    "Keeps the mean, removes the correlated part"
+    rng = np.random.default_rng(0); x = rng.normal(2, 1, 100_000); y = 3 + 2*(x-2) + rng.normal(0, .5, 100_000); w = control_variate(y, x, 2.); assert abs(w.mean()-3) < .01 and abs(w.std()-.5) < .01
+def test_uncorrelated():
+    "Does no harm when the control is useless"
+    rng = np.random.default_rng(0); y, x = rng.normal(size=(2, 50_000)); assert abs(control_variate(y, x, 0.).std()/y.std() - 1) < .001
+--- stage Asian option | Put the pieces together. The control should cut the standard error by a factor above ten.
+import numpy as np
+def test_reference():
+    "Within four standard errors of a long plain simulation"
+    p, s = asian_call(100, 100, .05, .2, 1, 12, 50_000, np.random.default_rng(0)); rng = np.random.default_rng(9); q, t = estimate(np.maximum(paths(100, .05, .2, 1, 12, 400_000, rng)[:, 1:].mean(1) - 100, 0), .05, 1); assert abs(p-q) < 4*np.hypot(s, t), (p, q, t)
+def test_reduction():
+    "Large variance reduction"
+    s = asian_call(100, 100, .05, .2, 1, 12, 50_000, np.random.default_rng(0))[1]; assert s < .035/10, f"standard error {s:.4f}"
+=== tree-pricer | Binomial and trinomial trees for American options | 2 | 4 hours | no-arbitrage, american-trees
+Two lattices, early exercise, and a measured rate of convergence.
+--- starter
+"""tree_pricer.py: lattice prices for European and American options."""
+import numpy as np
+
+
+def binomial(S, K, T, r, v, n, kind="put", american=False, q=0.0):
+    """Cox-Ross-Rubinstein tree with n steps. Loop over time only: use arrays across the nodes."""
+    raise NotImplementedError
+
+
+def trinomial(S, K, T, r, v, n, kind="put", american=False, q=0.0):
+    """Trinomial tree with u = exp(v sqrt(2 dt)) and the standard Boyle probabilities."""
+    raise NotImplementedError
+
+
+def boundary(K, T, r, v, n, q=0.0):
+    """Exercise boundary of an American put with S = K: array of n + 1 stock prices, the highest node at which
+    exercise is optimal at each time step (nan where no node is exercised)."""
+    raise NotImplementedError
+--- solution
+"""tree_pricer.py: lattice prices for European and American options."""
+import numpy as np
+
+
+def _payoff(s, K, kind):
+    return np.maximum(s - K, 0) if kind == "call" else np.maximum(K - s, 0)
+
+
+def binomial(S, K, T, r, v, n, kind="put", american=False, q=0.0):
+    dt = T / n; u = np.exp(v * np.sqrt(dt)); p = (np.exp((r - q) * dt) - 1 / u) / (u - 1 / u); D = np.exp(-r * dt)
+    s = S * u ** np.arange(-n, n + 1, 2.0)
+    V = _payoff(s, K, kind)
+    for i in range(n - 1, -1, -1):
+        V = D * (p * V[1:] + (1 - p) * V[:-1])
+        if american:
+            V = np.maximum(V, _payoff(S * u ** np.arange(-i, i + 1, 2.0), K, kind))
+    return float(V[0])
+
+
+def trinomial(S, K, T, r, v, n, kind="put", american=False, q=0.0):
+    dt = T / n; u = np.exp(v * np.sqrt(2 * dt)); D = np.exp(-r * dt)
+    a, b, c = np.exp((r - q) * dt / 2), np.exp(-v * np.sqrt(dt / 2)), np.exp(v * np.sqrt(dt / 2))
+    pu, pd = ((a - b) / (c - b))**2, ((c - a) / (c - b))**2; pm = 1 - pu - pd
+    V = _payoff(S * u ** np.arange(-n, n + 1.0), K, kind)
+    for i in range(n - 1, -1, -1):
+        V = D * (pu * V[2:] + pm * V[1:-1] + pd * V[:-2])
+        if american:
+            V = np.maximum(V, _payoff(S * u ** np.arange(-i, i + 1.0), K, kind))
+    return float(V[0])
+
+
+def boundary(K, T, r, v, n, q=0.0):
+    dt = T / n; u = np.exp(v * np.sqrt(dt)); p = (np.exp((r - q) * dt) - 1 / u) / (u - 1 / u); D = np.exp(-r * dt)
+    s = K * u ** np.arange(-n, n + 1, 2.0)
+    V = np.maximum(K - s, 0); out = np.full(n + 1, np.nan)
+    if (s < K).any(): out[n] = s[s < K].max()
+    for i in range(n - 1, -1, -1):
+        s = K * u ** np.arange(-i, i + 1, 2.0)
+        hold = D * (p * V[1:] + (1 - p) * V[:-1]); ex = K - s
+        e = ex > np.maximum(hold, 0)
+        if e.any(): out[i] = s[e].max()
+        V = np.maximum(hold, ex)
+    return out
+--- bench
+import numpy as np, filtration as fl
+ref = fl.crr_price(100, 100, 1, .05, .3, 20_000, "put", american=True) if "american" in fl.crr_price.__code__.co_varnames else binomial(100, 100, 1, .05, .3, 8000, "put", True)
+print("  steps   binomial error   trinomial error")
+for n in (25, 50, 100, 200, 400): print(f"{n:7d} {binomial(100, 100, 1, .05, .3, n, 'put', True) - ref:16.5f} {trinomial(100, 100, 1, .05, .3, n, 'put', True) - ref:17.5f}")
+--- stage Binomial, European | Test against the formula and against parity, which must hold exactly on any tree.
+import numpy as np
+def test_converges():
+    "Close to Black-Scholes with 1,000 steps"
+    assert abs(binomial(100, 100, 1, .05, .2, 1000, "call") - 10.450584) < 3e-3
+def test_parity():
+    "Put-call parity to rounding error"
+    c, p = binomial(100, 95, .5, .04, .3, 37, "call", q=.01), binomial(100, 95, .5, .04, .3, 37, "put", q=.01); assert abs(c - p - 100*np.exp(-.005) + 95*np.exp(-.02)) < 1e-10
+def test_one_step():
+    "One step by hand"
+    u = np.exp(.2); p = (np.exp(.05)-1/u)/(u-1/u); assert abs(binomial(100, 100, 1, .05, .2, 1, "call") - np.exp(-.05)*p*(100*u-100)) < 1e-10
+--- stage Early exercise | Compare holding with exercising at every node.
+def test_put():
+    "American put, reference 9.870 (20,000-step value)"
+    assert abs(binomial(100, 100, 1, .05, .3, 1000, "put", True) - 9.870) < 5e-3, binomial(100, 100, 1, .05, .3, 1000, "put", True)
+def test_call():
+    "Without dividends early exercise of a call is worthless"
+    assert abs(binomial(100, 90, 1, .05, .3, 200, "call", True) - binomial(100, 90, 1, .05, .3, 200, "call")) < 1e-10
+def test_floor():
+    "Never worth less than immediate exercise"
+    assert binomial(60, 100, 1, .05, .3, 100, "put", True) >= 40
+--- stage Trinomial | A second lattice, a second opinion.
+import numpy as np
+def test_european():
+    "Close to Black-Scholes with 500 steps"
+    assert abs(trinomial(100, 100, 1, .05, .2, 500, "call") - 10.450584) < 3e-3
+def test_agrees():
+    "American put agrees with the binomial tree"
+    assert abs(trinomial(100, 100, 1, .05, .3, 500, "put", True) - binomial(100, 100, 1, .05, .3, 1000, "put", True)) < 5e-3
+def test_forward():
+    "Prices the forward exactly: call minus put"
+    c, p = trinomial(100, 95, .5, .04, .3, 23, "call", q=.01), trinomial(100, 95, .5, .04, .3, 23, "put", q=.01); assert abs(c - p - 100*np.exp(-.005) + 95*np.exp(-.02)) < 1e-9
+--- stage Exercise boundary | The answer to "when should I exercise?" is a curve.
+import numpy as np
+def test_shape():
+    "Length, end point and range"
+    b = boundary(100, 1, .05, .3, 200); assert len(b) == 201 and 95 < b[-1] < 100 and np.nanmax(b) < 100
+def test_rises():
+    "Rises towards expiry"
+    b = boundary(100, 1, .05, .3, 400); assert np.nanmean(b[40:80]) < np.nanmean(b[200:240]) < np.nanmean(b[360:400])
+def test_rate():
+    "A higher interest rate raises the boundary"
+    assert np.nanmean(boundary(100, 1, .08, .3, 200)[100:]) > np.nanmean(boundary(100, 1, .03, .3, 200)[100:]) + 2
+=== vol-forecaster | A volatility forecaster | 3 | 5 hours | historical-volatility, garch
+EWMA and GARCH from the recursion to the likelihood, and a fair comparison.
+--- starter
+"""vol_forecaster.py: conditional variance models. Returns are in percent with mean zero."""
+import numpy as np
+from scipy.optimize import minimize
+
+
+def ewma(x, lam, h0):
+    """h[t] uses returns up to t-1 only. h[0] = h0. Same length as x."""
+    raise NotImplementedError
+
+
+def garch_filter(x, omega, alpha, beta, h0):
+    """Conditional variances of GARCH(1,1), with h[0] = h0. Same length as x."""
+    raise NotImplementedError
+
+
+def fit_garch(x):
+    """Maximum likelihood estimates (omega, alpha, beta), starting the recursion at the sample variance."""
+    raise NotImplementedError
+
+
+def qlike(h, x):
+    """Average QLIKE loss: log(h) + x^2 / h."""
+    raise NotImplementedError
+
+
+def forecast(omega, alpha, beta, h_next, H):
+    """Expected variances for days 1..H, given tomorrow's variance h_next."""
+    raise NotImplementedError
+--- solution
+"""vol_forecaster.py: conditional variance models. Returns are in percent with mean zero."""
+import numpy as np
+from scipy.optimize import minimize
+
+
+def ewma(x, lam, h0):
+    return garch_filter(x, 0.0, 1 - lam, lam, h0)
+
+
+def garch_filter(x, omega, alpha, beta, h0):
+    h = np.empty(len(x)); h[0] = h0
+    for t in range(1, len(x)):
+        h[t] = omega + alpha * x[t-1]**2 + beta * h[t-1]
+    return h
+
+
+def fit_garch(x):
+    x = np.asarray(x, float); v = x.var()
+    def nll(p):
+        w, a, b = p
+        if w <= 0 or a < 0 or b < 0 or a + b >= .9999: return 1e10
+        h = garch_filter(x, w, a, b, v)
+        return 0.5 * np.sum(np.log(h) + x**2 / h)
+    best = min((minimize(nll, [v * (1 - a - b), a, b], method="Nelder-Mead", options=dict(xatol=1e-6, fatol=1e-6, maxiter=4000)) for a, b in ((.05, .9), (.12, .8))), key=lambda o: o.fun)
+    return tuple(best.x)
+
+
+def qlike(h, x):
+    return float(np.mean(np.log(h) + np.asarray(x)**2 / h))
+
+
+def forecast(omega, alpha, beta, h_next, H):
+    s = alpha + beta; m = omega / (1 - s)
+    return m + s ** np.arange(H) * (h_next - m)
+--- bench
+import numpy as np, filtration as fl
+rng = np.random.default_rng(5); x = np.zeros(3000); h = 1.
+for t in range(3000): x[t] = np.sqrt(h)*rng.standard_normal(); h = .02 + .1*x[t]**2 + .88*h
+w, a, b = fit_garch(x[:2000]); print(f"your estimates  {w:.4f} {a:.4f} {b:.4f}   planted 0.0200 0.1000 0.8800")
+g = fl.garch_fit(x[:2000]); print("library:", g if not hasattr(g, "keys") else {k: (round(float(v), 4) if np.ndim(v) == 0 else "...") for k, v in g.items()})
+v = x[:2000].var(); H = {"constant": np.full(1000, v), "EWMA": ewma(x, .94, v)[2000:], "GARCH": garch_filter(x, w, a, b, v)[2000:]}
+for k, z in H.items(): print(f"{k:9s} out-of-sample QLIKE {qlike(z, x[2000:]):.4f}")
+--- stage EWMA | The most common volatility error is using today's return in today's forecast.
+import numpy as np
+def test_values():
+    "Three steps by hand"
+    assert np.allclose(ewma(np.array([1., 2., 3.]), .9, 1.), [1., 1., 1.3])
+def test_no_peek():
+    "Today's forecast ignores today's return"
+    x = np.ones(10); y = x.copy(); y[5] = 50; a, b = ewma(x, .9, 1.), ewma(y, .9, 1.); assert np.allclose(a[:6], b[:6]) and b[6] > a[6]
+--- stage GARCH filter and loss | The recursion and the measure by which it will be judged.
+import numpy as np
+def test_values():
+    "Recursion by hand"
+    assert np.allclose(garch_filter(np.array([2., 0, 1]), .1, .2, .7, 1.), [1., 1.6, 1.22])
+def test_long_run():
+    "Without news the variance decays to omega / (1 - beta)"
+    assert abs(garch_filter(np.zeros(500), .1, .2, .7, 5.)[-1] - 1/3) < 1e-9
+def test_qlike():
+    "QLIKE is smallest at the true variance"
+    x = 2*np.random.default_rng(0).standard_normal(50_000); L = [qlike(np.full(len(x), v), x) for v in (3., 4., 5.)]; assert L[1] == min(L)
+--- stage Likelihood | Recover parameters that you planted.
+import numpy as np
+def test_recovers():
+    "Planted parameters from 6,000 observations"
+    rng = np.random.default_rng(1); x = np.zeros(6000); h = 1.
+    for t in range(6000): x[t] = np.sqrt(h)*rng.standard_normal(); h = .05 + .1*x[t]**2 + .85*h
+    w, a, b = fit_garch(x); assert abs(a-.1) < .03 and abs(b-.85) < .05 and abs(w/(1-a-b) - 1) < .15, (w, a, b)
+def test_scale():
+    "Measuring returns in other units changes omega only"
+    rng = np.random.default_rng(2); x = np.zeros(1500); h = 1.
+    for t in range(1500): x[t] = np.sqrt(h)*rng.standard_normal(); h = .05 + .1*x[t]**2 + .85*h
+    p, q = fit_garch(x), fit_garch(3*x); assert abs(p[1]-q[1]) < .005 and abs(p[2]-q[2]) < .01 and abs(q[0]/p[0] - 9) < .5, (p, q)
+--- stage Forecast | From tomorrow to next month.
+import numpy as np
+def test_first_and_limit():
+    "Starts at tomorrow and ends at the long-run level"
+    f = forecast(.02, .1, .88, 3., 2000); assert abs(f[0]-3) < 1e-12 and abs(f[-1]-1) < 1e-9 and (np.diff(f) <= 1e-12).all()
+def test_recursion():
+    "Each day follows from the day before"
+    f = forecast(.02, .1, .88, 3., 10); assert np.allclose(f[1:], .02 + .98*f[:-1])
+=== portfolio-builder | A portfolio optimiser and its backtest | 3 | 6 hours | portfolio-theory, robust-portfolios, backtesting
+Covariance shrinkage, constrained weights, risk contributions, and an out-of-sample test that charges costs.
+--- starter
+"""portfolio_builder.py: long-only minimum-variance portfolios with shrinkage, and a walk-forward test."""
+import numpy as np
+
+
+def shrink(R, delta):
+    """Covariance of the rows of R (T, n), shrunk by delta towards a diagonal matrix with the same variances."""
+    raise NotImplementedError
+
+
+def min_variance_long_only(S):
+    """Fully invested weights >= 0 with the smallest variance."""
+    raise NotImplementedError
+
+
+def risk_shares(w, S):
+    """Share of portfolio variance contributed by each asset. Sums to 1."""
+    raise NotImplementedError
+
+
+def walk_forward(R, window, rule, cost):
+    """At each t >= window call rule(R[t-window:t]) for weights, hold them during period t, rebalance every period.
+    Cost is charged per unit of turnover against the weights after drift. The first purchase is free.
+    Return the array of net portfolio returns."""
+    raise NotImplementedError
+--- solution
+"""portfolio_builder.py: long-only minimum-variance portfolios with shrinkage, and a walk-forward test."""
+import numpy as np
+
+
+def shrink(R, delta):
+    S = np.cov(np.asarray(R).T)
+    return (1 - delta) * S + delta * np.diag(np.diag(S))
+
+
+def min_variance_long_only(S):
+    """projected gradient on the simplex, with acceleration"""
+    n = len(S); w = z = np.full(n, 1 / n); L = np.linalg.eigvalsh(S)[-1]; t = 1.0
+    def proj(v):
+        u = np.sort(v)[::-1]; c = (np.cumsum(u) - 1) / np.arange(1, n + 1); return np.maximum(v - c[np.where(u > c)[0][-1]], 0)
+    for _ in range(20000):
+        new = proj(z - S @ z / L); t2 = (1 + np.sqrt(1 + 4 * t * t)) / 2; z = new + (t - 1) / t2 * (new - w)
+        done = np.abs(new - w).max() < 1e-13; w, t = new, t2
+        if done: break
+    return w
+
+
+def risk_shares(w, S):
+    return w * (S @ w) / (w @ S @ w)
+
+
+def walk_forward(R, window, rule, cost):
+    R = np.asarray(R, float); out, held = [], None
+    for t in range(window, len(R)):
+        w = np.asarray(rule(R[t - window:t]), float)
+        turn = 0.0 if held is None else np.abs(w - held).sum()
+        g = w @ R[t]
+        out.append(g - cost * turn)
+        held = w * (1 + R[t]) / (1 + g)
+    return np.array(out)
+--- bench
+import numpy as np, filtration as fl
+f = fl.load("french_monthly"); R = f.loc[:, "NoDur":"Other"].values; rf = f.RF.values[120:]
+for name, rule in {"equal weight": lambda X: np.full(X.shape[1], 1/X.shape[1]), "minimum variance": lambda X: min_variance_long_only(shrink(X, 0)), "with shrinkage 0.3": lambda X: min_variance_long_only(shrink(X, .3))}.items():
+    r = walk_forward(R[::1], 120, rule, .001) - rf; print(f"{name:20s} excess {r.mean()*12:.2%}  volatility {r.std()*12**.5:.2%}  Sharpe {r.mean()/r.std()*12**.5:.2f}")
+--- stage Covariance | Keep the variances, shrink the correlations.
+import numpy as np
+R = np.random.default_rng(0).normal(size=(200, 4)) @ np.linalg.cholesky(.5*np.eye(4) + .5).T
+def test_limits():
+    "No shrinkage is the sample covariance, full shrinkage is diagonal"
+    assert np.allclose(shrink(R, 0), np.cov(R.T)) and np.allclose(shrink(R, 1), np.diag(R.var(0, ddof=1)))
+def test_invertible():
+    "Repairs a singular matrix"
+    X = np.random.default_rng(1).normal(size=(5, 10)); assert np.linalg.matrix_rank(shrink(X, 0)) < 10 and np.linalg.eigvalsh(shrink(X, .3)).min() > 1e-6
+--- stage Optimiser | The solution must satisfy the KKT conditions, not only look sensible.
+import numpy as np
+def kkt(S):
+    w = min_variance_long_only(S); g = S@w; m = w@g; assert abs(w.sum()-1) < 1e-9 and w.min() >= -1e-12; assert (g >= m - 1e-7*m).all() and np.allclose(g[w > 1e-6], m, rtol=1e-5), "an asset with a lower marginal risk was left out"
+def test_interior():
+    "Uncorrelated assets: weights proportional to 1/variance"
+    assert np.allclose(min_variance_long_only(np.diag([.01, .04, .04])), [2/3, 1/6, 1/6], atol=1e-6)
+def test_corner():
+    "Leaves out an asset that does not help"
+    S = np.array([[.01, .018], [.018, .04]]); assert np.allclose(min_variance_long_only(S), [1, 0], atol=1e-8)
+def test_kkt():
+    "Optimality on random matrices"
+    rng = np.random.default_rng(0)
+    for _ in range(5): A = rng.normal(size=(30, 12)); kkt(A.T@A/30)
+--- stage Risk shares | Where does the risk sit?
+import numpy as np
+def test_sum():
+    "Shares sum to one, equal for equal assets"
+    S = .01*(.5*np.eye(3) + .5); assert np.allclose(risk_shares(np.full(3, 1/3), S), 1/3)
+def test_hedge():
+    "A hedge has a negative share"
+    S = np.array([[.04, -.03], [-.03, .04]]); s = risk_shares(np.array([.8, .2]), S); assert abs(s.sum()-1) < 1e-12 and s[1] < 0
+--- stage Walk forward | No look-ahead, drift and costs.
+import numpy as np
+def test_no_peek():
+    "The rule sees only the past"
+    seen = []; R = np.arange(12.).reshape(6, 2)/100; walk_forward(R, 3, lambda X: seen.append(X[-1, 0]) or np.array([.5, .5]), 0); assert np.allclose(seen, [.04, .06, .08]), seen
+def test_drift_cost():
+    "Turnover is measured against drifted weights"
+    R = np.array([[0, 0], [.1, -.1], [0, 0]]); r = walk_forward(R, 1, lambda X: np.array([.5, .5]), .01); assert np.allclose(r, [0, -.01*.1]), r
+def test_buy_and_hold():
+    "A single asset needs no trading"
+    R = np.array([[.1], [.2], [.3]]); assert np.allclose(walk_forward(R, 1, lambda X: np.array([1.]), .05), [.2, .3])
+=== risk-engine | A risk engine with a backtest | 3 | 4 to 5 hours | var-es, stress-performance
+Value at Risk, expected shortfall, component risk, and the test that tells you whether to believe them.
+--- starter
+"""risk_engine.py: tail risk of a portfolio. Losses are positive numbers."""
+import numpy as np
+from scipy.stats import norm, chi2
+
+
+def historical(losses, alpha):
+    """(VaR, ES): VaR is the smallest loss x with at least a share alpha of losses <= x, ES the mean of losses >= VaR."""
+    raise NotImplementedError
+
+
+def parametric(w, mu, S, alpha):
+    """(VaR, ES) of the loss -w'r for normal returns r ~ N(mu, S)."""
+    raise NotImplementedError
+
+
+def component_var(w, S, alpha):
+    """Contributions to the normal VaR with zero mean. They add up to the VaR."""
+    raise NotImplementedError
+
+
+def kupiec(breaches, n, alpha):
+    """p-value of the likelihood-ratio test that the breach probability is 1 - alpha."""
+    raise NotImplementedError
+--- solution
+"""risk_engine.py: tail risk of a portfolio. Losses are positive numbers."""
+import numpy as np
+from scipy.stats import norm, chi2
+
+
+def historical(losses, alpha):
+    x = np.sort(np.asarray(losses, float)); k = int(np.ceil(alpha * len(x) - 1e-9)) - 1
+    return float(x[k]), float(x[x >= x[k]].mean())
+
+
+def parametric(w, mu, S, alpha):
+    m, s, z = -w @ mu, np.sqrt(w @ S @ w), norm.ppf(alpha)
+    return float(m + s * z), float(m + s * norm.pdf(z) / (1 - alpha))
+
+
+def component_var(w, S, alpha):
+    return norm.ppf(alpha) * w * (S @ w) / np.sqrt(w @ S @ w)
+
+
+def kupiec(breaches, n, alpha):
+    p, k = 1 - alpha, breaches; f = k / n
+    ll = lambda q: (k * np.log(q) if k else 0) + ((n - k) * np.log(1 - q) if k < n else 0)
+    return float(chi2.sf(2 * (ll(f) - ll(p)), 1))
+--- bench
+import numpy as np, filtration as fl
+f = fl.load("french_monthly"); X = f.loc[:, "NoDur":"Other"]; w = np.full(12, 1/12); L = -(X.values@w); S = X.cov().values
+print("99%% historical VaR %.2f%%, ES %.2f%%" % tuple(100*np.array(historical(L, .99)))); print("99%% normal     VaR %.2f%%, ES %.2f%%" % tuple(100*np.array(parametric(w, X.mean().values, S, .99))))
+v = np.array([parametric(w, X.values[t-60:t].mean(0), np.cov(X.values[t-60:t].T), .99)[0] for t in range(60, len(X))]); k = int((L[60:] > v).sum()); print(f"rolling normal VaR: {k} breaches in {len(v)} months, expected {len(v)*.01:.1f}, p-value {kupiec(k, len(v), .99):.1e}   (library: {fl.kupiec(k, len(v), .99)[1]:.1e})")
+--- stage Historical | Definitions matter when data are few.
+import numpy as np
+def test_small():
+    "Ten losses, 90%"
+    v, e = historical([3, 1, 2, 10, 5, 4, 7, 6, 9, 8], .9); assert v == 9 and e == 9.5, (v, e)
+def test_large():
+    "Approaches the normal values"
+    v, e = historical(np.random.default_rng(0).standard_normal(400_000), .99); assert abs(v-2.326) < .02 and abs(e-2.665) < .025
+--- stage Parametric | Mind the sign of the mean.
+import numpy as np
+def test_values():
+    "One asset"
+    v, e = parametric(np.array([1.]), np.array([.01]), np.array([[.04]]), .99); assert abs(v - (2.326348*.2-.01)) < 1e-6 and abs(e - (2.665214*.2-.01)) < 1e-5
+def test_hedged():
+    "A perfect hedge has no risk"
+    v, e = parametric(np.array([1., -1]), np.zeros(2), np.full((2, 2), .04) + 1e-18*np.eye(2), .99); assert abs(v) < 1e-7
+--- stage Components | Euler's theorem in one line.
+import numpy as np
+S = np.array([[.04, .01], [.01, .09]]); w = np.array([.6, .4])
+def test_adds():
+    "Components add up"
+    assert abs(component_var(w, S, .99).sum() - 2.3263479*np.sqrt(w@S@w)) < 1e-6
+def test_marginal():
+    "Each component is weight times marginal VaR"
+    f = lambda a: 2.3263479*np.sqrt(a@S@a); h = 1e-6; d = (f(w + [h, 0]) - f(w - [h, 0]))/(2*h); assert abs(component_var(w, S, .99)[0] - .6*d) < 1e-6
+--- stage Backtest | Too many and too few breaches are both evidence against a model.
+import numpy as np
+def test_exact():
+    "The expected number gives p = 1"
+    assert abs(kupiec(10, 1000, .99) - 1) < 1e-9
+def test_rejects():
+    "Too many, too few, and none"
+    assert kupiec(25, 1000, .99) < .001 and kupiec(1, 1000, .99) < .01 and 0 < kupiec(0, 250, .99) < .05
+def test_size():
+    "Rejects a true model about 5% of the time"
+    k = np.random.default_rng(0).binomial(2000, .01, 3000); r = np.mean([kupiec(int(i), 2000, .99) < .05 for i in k]); assert .03 < r < .08, r
+=== curve-kit | A yield curve kit | 1 | 3 to 4 hours | bonds, yield-curve
+Bootstrap a curve from par yields, price bonds from it, and measure their risk.
+--- starter
+"""curve_kit.py: discount factors, bonds and their risk. Annual periods, maturities 1, 2, ..., n."""
+import numpy as np
+
+
+def bootstrap(par):
+    """Discount factors for years 1..n from par yields (annual coupons)."""
+    raise NotImplementedError
+
+
+def zeros_and_forwards(D):
+    """(zero rates, one-year forward rates), both with annual compounding. The first forward equals the first zero."""
+    raise NotImplementedError
+
+
+def bond_price(coupon, D, face=100.0):
+    """Price of an annual coupon bond that matures with the last discount factor in D."""
+    raise NotImplementedError
+
+
+def yield_to_maturity(price, coupon, n, face=100.0):
+    raise NotImplementedError
+
+
+def risk(coupon, n, y, face=100.0):
+    """(modified duration, convexity) at yield y."""
+    raise NotImplementedError
+--- solution
+"""curve_kit.py: discount factors, bonds and their risk. Annual periods, maturities 1, 2, ..., n."""
+import numpy as np
+from scipy.optimize import brentq
+
+
+def bootstrap(par):
+    D = []
+    for c in par:
+        D.append((1 - c * sum(D)) / (1 + c))
+    return np.array(D)
+
+
+def zeros_and_forwards(D):
+    D = np.asarray(D, float); t = np.arange(1, len(D) + 1)
+    return D ** (-1 / t) - 1, np.r_[1.0, D[:-1]] / D - 1
+
+
+def bond_price(coupon, D, face=100.0):
+    return float(face * (coupon * np.sum(D) + D[-1]))
+
+
+def _flat(coupon, n, y, face):
+    return bond_price(coupon, (1 + y) ** -np.arange(1, n + 1.0), face)
+
+
+def yield_to_maturity(price, coupon, n, face=100.0):
+    return brentq(lambda y: _flat(coupon, n, y, face) - price, -0.9, 5.0, xtol=1e-14)
+
+
+def risk(coupon, n, y, face=100.0):
+    t = np.arange(1, n + 1.0); c = np.full(n, coupon * face); c[-1] += face; pv = c * (1 + y) ** -t; P = pv.sum()
+    return float((t * pv).sum() / P / (1 + y)), float((t * (t + 1) * pv).sum() / P / (1 + y)**2)
+--- bench
+import numpy as np
+par = np.array([.030, .032, .035, .037, .039]); D = bootstrap(par); z, f = zeros_and_forwards(D)
+print("year  par    zero   forward"); [print(f"{i+1:4d} {par[i]:6.2%} {z[i]:6.2%} {f[i]:7.2%}") for i in range(5)]
+p = bond_price(.05, D); y = yield_to_maturity(p, .05, 5); d, c = risk(.05, 5, y)
+for dy in (.0001, .01, .03):
+    true = bond_price(.05, (1+y+dy)**-np.arange(1, 6.)) - p; print(f"yield +{dy:.2%}: true change {true:9.4f}, duration only {-d*dy*p:9.4f}, with convexity {(-d*dy + c*dy*dy/2)*p:9.4f}")
+--- stage Bootstrap | One year at a time, each using the results before it.
+import numpy as np
+def test_reprices():
+    "Every par bond is worth par"
+    par = [.03, .04, .045, .05]; D = bootstrap(par); assert all(abs(par[i]*D[:i+1].sum() + D[i] - 1) < 1e-12 for i in range(4))
+def test_flat():
+    "A flat curve gives powers"
+    assert np.allclose(bootstrap([.05]*5), 1.05**-np.arange(1, 6.))
+--- stage Rates | Three descriptions of one curve.
+import numpy as np
+def test_flat():
+    "Flat stays flat"
+    z, f = zeros_and_forwards(1.05**-np.arange(1, 6.)); assert np.allclose(z, .05) and np.allclose(f, .05)
+def test_product():
+    "Forwards multiply to the zero rate"
+    D = np.array([.97, .93, .88]); z, f = zeros_and_forwards(D); assert abs(np.prod(1+f) - (1+z[-1])**3) < 1e-12 and abs(f[0]-z[0]) < 1e-15
+--- stage Bonds | Price and yield are two names for one number.
+import numpy as np
+def test_par():
+    "Coupon equal to yield gives par"
+    assert abs(bond_price(.04, 1.04**-np.arange(1, 11.)) - 100) < 1e-10
+def test_inverse():
+    "Yield inverts price, also when negative"
+    assert abs(yield_to_maturity(bond_price(.03, 1.06**-np.arange(1, 8.)), .03, 7) - .06) < 1e-10 and yield_to_maturity(104, .01, 3) < 0
+--- stage Risk | Check derivatives by finite differences.
+import numpy as np
+P = lambda y: bond_price(.05, (1+y)**-np.arange(1, 11.))
+def test_duration():
+    "First derivative"
+    d, c = risk(.05, 10, .04); assert abs(d + (P(.04001)-P(.03999))/2e-5/P(.04)) < 1e-6
+def test_convexity():
+    "Second derivative"
+    d, c = risk(.05, 10, .04); assert abs(c - (P(.041)-2*P(.04)+P(.039))/1e-6/P(.04)) < 1e-2
+def test_zero():
+    "A zero-coupon bond has duration n/(1+y)"
+    assert abs(risk(0., 10, .05)[0] - 10/1.05) < 1e-12
